@@ -1,13 +1,13 @@
 import axios from 'axios';
 
-const API_BASE = import.meta.env.VITE_API_URL || "";
-fetch(`${API_BASE}/api/your-endpoint`);
+const rawUrl = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const configuredUrl = rawUrl && !rawUrl.endsWith('/api') ? `${rawUrl}/api` : rawUrl;
 const isLocalhostUrl = /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(configuredUrl);
 const baseURL = typeof window !== 'undefined' && window.location.hostname !== 'localhost' && isLocalhostUrl
   ? '/api'
   : (configuredUrl || '/api');
 
-const http = axios.create({ baseURL, timeout: 20000 });
+const http = axios.create({ baseURL, timeout: 45000 });
 
 export const citizenAuth = {
   get: () => { try { const v = JSON.parse(localStorage.getItem('bsCitizen')); return v?.mobile ? v : null; } catch { return null; } },
@@ -58,4 +58,4 @@ export const api = {
 };
 
 export const errMsg = (e) =>
-  e?.response?.data?.error || (e?.code === 'ERR_NETWORK' ? 'Cannot reach the server. Check your Vercel API deployment.' : e?.message) || 'Something went wrong.';
+  e?.response?.data?.error || (e?.code === 'ERR_NETWORK' ? 'Cannot reach the server. Check your Render/Vercel API deployment.' : e?.message) || 'Something went wrong.';

@@ -1,9 +1,6 @@
 import axios from 'axios';
 
-const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 const baseURL = '/api';
-const http = axios.create({ baseURL, timeout: 60000 });
-
 export const citizenAuth = {
   get: () => { try { const v = JSON.parse(localStorage.getItem('bsCitizen')); return v?.mobile ? v : null; } catch { return null; } },
   set: (v) => { try { localStorage.setItem('bsCitizen', JSON.stringify(v)); } catch { /* blocked */ } window.dispatchEvent(new Event('citizen-auth')); },

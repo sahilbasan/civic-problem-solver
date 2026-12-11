@@ -1,8 +1,7 @@
 import axios from 'axios';
 
 const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-const baseURL = isLocal ? '/api' : 'https://civic-problem-solver.onrender.com/';
-
+const baseURL = '/api';
 const http = axios.create({ baseURL, timeout: 60000 });
 
 export const citizenAuth = {

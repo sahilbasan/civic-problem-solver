@@ -1,6 +1,7 @@
 import axios from 'axios';
 
-const configuredUrl = import.meta.env.VITE_API_URL || '';
+const API_BASE = import.meta.env.VITE_API_URL || "";
+fetch(${API_BASE}/api/your-endpoint);;
 const isLocalhostUrl = /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(configuredUrl);
 const baseURL = typeof window !== 'undefined' && window.location.hostname !== 'localhost' && isLocalhostUrl
   ? '/api'

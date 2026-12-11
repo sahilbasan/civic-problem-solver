@@ -1,13 +1,9 @@
 import axios from 'axios';
 
-const rawUrl = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
-const configuredUrl = rawUrl && !rawUrl.endsWith('/api') ? `${rawUrl}/api` : rawUrl;
-const isLocalhostUrl = /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(configuredUrl);
-const baseURL = typeof window !== 'undefined' && window.location.hostname !== 'localhost' && isLocalhostUrl
-  ? '/api'
-  : (configuredUrl || '/api');
+const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+const baseURL = isLocal ? '/api' : 'https://civic-problem-solver.onrender.com/';
 
-const http = axios.create({ baseURL, timeout: 45000 });
+const http = axios.create({ baseURL, timeout: 60000 });
 
 export const citizenAuth = {
   get: () => { try { const v = JSON.parse(localStorage.getItem('bsCitizen')); return v?.mobile ? v : null; } catch { return null; } },

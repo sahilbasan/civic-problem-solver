@@ -3,7 +3,7 @@ import axios from 'axios';
 const http = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api', timeout: 20000 });
 
 export const citizenAuth = {
-  get: () => { try { const v = JSON.parse(localStorage.getItem('bsCitizen')); return v?.email ? v : null; } catch { return null; } },
+  get: () => { try { const v = JSON.parse(localStorage.getItem('bsCitizen')); return v?.mobile ? v : null; } catch { return null; } },
   set: (v) => { try { localStorage.setItem('bsCitizen', JSON.stringify(v)); } catch { /* blocked */ } window.dispatchEvent(new Event('citizen-auth')); },
   clear: () => { try { localStorage.removeItem('bsCitizen'); } catch { /* blocked */ } window.dispatchEvent(new Event('citizen-auth')); },
 };
@@ -21,6 +21,7 @@ http.interceptors.request.use((cfg) => {
   if (c?.token) cfg.headers['x-citizen-token'] = c.token;
   return cfg;
 });
+
 http.interceptors.response.use((r) => r, (e) => {
   const code = e.response?.data?.code;
   if (e.response?.status === 401 && code === 'admin') auth.clear();
@@ -29,9 +30,8 @@ http.interceptors.response.use((r) => r, (e) => {
 });
 
 export const api = {
-  captcha: () => http.get('/captcha').then((r) => r.data),
   requestOtp: (payload) => http.post('/auth/request-otp', payload).then((r) => r.data),
-  verifyOtp: (email, otp) => http.post('/auth/verify-otp', { email, otp }).then((r) => { citizenAuth.set(r.data); return r.data; }),
+  verifyOtp: (mobile, otp) => http.post('/auth/verify-otp', { mobile, otp }).then((r) => { citizenAuth.set(r.data); return r.data; }),
   citizenLogout: () => http.post('/auth/logout').catch(() => {}).finally(() => citizenAuth.clear()),
   mine: () => http.get('/me/complaints').then((r) => r.data),
   duplicates: (payload) => http.post('/duplicates', payload).then((r) => r.data),
@@ -44,7 +44,9 @@ export const api = {
   get: (code) => http.get(`/complaints/${encodeURIComponent(code)}`).then((r) => r.data),
   create: (payload) => http.post('/complaints', payload).then((r) => r.data),
   update: (id, payload) => http.patch(`/complaints/${id}`, payload).then((r) => r.data),
+  remove: (id) => http.delete(`/complaints/${id}`).then((r) => r.data),
   classify: (payload) => http.post('/classify', payload).then((r) => r.data),
+  chat: (payload) => http.post('/chat', payload).then((r) => r.data),
   reset: () => http.post('/reset').then((r) => r.data),
 };
 

@@ -1,46 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, Landmark, Loader2, RefreshCw, X } from 'lucide-react';
+import { Eye, EyeOff, Landmark, Loader2, X } from 'lucide-react';
 import { api, auth, citizenAuth, errMsg } from './api.js';
 import { useI18n } from './i18n.jsx';
 import { ErrorBox } from './components/ui.jsx';
 
 const Ctx = createContext(null);
 
-function useCaptcha() {
-  const [c, setC] = useState({ id: '', img: '' });
-  const [text, setText] = useState('');
-  const refresh = useCallback(async () => {
-    setText('');
-    try {
-      const r = await api.captcha();
-      setC({ id: r.id, img: `data:image/svg+xml;utf8,${encodeURIComponent(r.svg)}` });
-    } catch {
-      setC({ id: '', img: '' });
-    }
-  }, []);
-  useEffect(() => { refresh(); }, [refresh]);
-  return { ...c, text, setText, refresh };
-}
-
-function CaptchaField({ cap }) {
-  const { t } = useI18n();
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-3">
-        <div className="flex h-12 flex-1 items-center justify-center overflow-hidden rounded-lg bg-slate-100">
-          {cap.img ? <img src={cap.img} alt="Captcha" className="h-full" /> : <Loader2 size={18} className="animate-spin text-slate-400" />}
-        </div>
-        <button type="button" onClick={cap.refresh} className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-navy">
-          <RefreshCw size={15} /> {t('auth.refresh')}
-        </button>
-      </div>
-      <Label htmlFor="captcha-text" required>{t('auth.captcha')}</Label>
-      <input id="captcha-text" value={cap.text} onChange={(e) => cap.setText(e.target.value)} autoComplete="off" placeholder={t('auth.captcha')} className={inputCls} />
-    </div>
-  );
-}
-
-const inputCls = 'w-full rounded-lg border border-slate-300 px-3 py-3 text-sm focus:border-civic focus:outline-none focus:ring-2 focus:ring-civic/20';
+const inputCls = 'w-full rounded-lg border border-slate-300 px-3 py-3 text-sm focus:border-navy focus:outline-none focus:ring-2 focus:ring-navy/20';
 
 function Label({ htmlFor, required, children }) {
   return (
@@ -52,9 +18,8 @@ function Label({ htmlFor, required, children }) {
 
 function CitizenForm({ onDone }) {
   const { t } = useI18n();
-  const cap = useCaptcha();
-  const [step, setStep] = useState('email');
-  const [email, setEmail] = useState('');
+  const [step, setStep] = useState('mobile');
+  const [mobile, setMobile] = useState('');
   const [otp, setOtp] = useState('');
   const [demoOtp, setDemoOtp] = useState('');
   const [busy, setBusy] = useState(false);
@@ -62,18 +27,16 @@ function CitizenForm({ onDone }) {
 
   const send = async (e) => {
     e.preventDefault();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) { setError('Enter a valid email address.'); return; }
-    if (!cap.text.trim()) { setError('Enter the captcha shown above.'); return; }
+    if (!/^\d{10}$/.test(mobile)) { setError('Enter a 10-digit mobile number.'); return; }
     setBusy(true);
     setError('');
     try {
-      const r = await api.requestOtp({ email: email.trim().toLowerCase(), captcha_id: cap.id, captcha: cap.text });
+      const r = await api.requestOtp({ mobile });
       setDemoOtp(r.demo ? r.demo_otp : '');
       setOtp('');
       setStep('otp');
     } catch (ex) {
       setError(errMsg(ex));
-      cap.refresh();
     } finally {
       setBusy(false);
     }
@@ -84,7 +47,7 @@ function CitizenForm({ onDone }) {
     setBusy(true);
     setError('');
     try {
-      await api.verifyOtp(email.trim().toLowerCase(), otp);
+      await api.verifyOtp(mobile, otp);
       onDone();
     } catch (ex) {
       setError(errMsg(ex));
@@ -96,8 +59,8 @@ function CitizenForm({ onDone }) {
     return (
       <form onSubmit={verify} className="space-y-4">
         <p className="flex items-center justify-between gap-3 text-sm text-slate-600">
-          <span className="truncate">{email.trim().toLowerCase()}</span>
-          <button type="button" onClick={() => { setStep('email'); setError(''); cap.refresh(); }} className="shrink-0 font-semibold text-civic hover:underline">{t('auth.change')} / {t('login.resend')}</button>
+          <span>+91 {mobile}</span>
+          <button type="button" onClick={() => { setStep('mobile'); setError(''); }} className="shrink-0 font-semibold text-navy hover:underline">{t('auth.change')} / {t('login.resend')}</button>
         </p>
         {demoOtp && (
           <div className="rounded-lg border border-amber-300 bg-pending-50 p-3 text-sm text-amber-900">
@@ -119,10 +82,12 @@ function CitizenForm({ onDone }) {
   return (
     <form onSubmit={send} className="space-y-4">
       <div className="space-y-1.5">
-        <Label htmlFor="login-email" required>{t('login.mobile')}</Label>
-        <input id="login-email" type="email" autoFocus autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" className={inputCls} />
+        <Label htmlFor="login-mobile" required>{t('login.mobile')}</Label>
+        <div className="flex overflow-hidden rounded-lg border border-slate-300 focus-within:border-navy focus-within:ring-2 focus-within:ring-navy/20">
+          <span className="bg-slate-50 px-3 py-3 text-sm text-slate-500">+91</span>
+          <input id="login-mobile" autoFocus inputMode="numeric" autoComplete="tel-national" value={mobile} onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="10-digit number" className="w-full px-3 py-3 text-sm focus:outline-none" />
+        </div>
       </div>
-      <CaptchaField cap={cap} />
       <ErrorBox>{error}</ErrorBox>
       <button type="submit" disabled={busy} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-navy px-4 py-3.5 font-bold text-white hover:bg-navy-800 disabled:opacity-60">
         {busy && <Loader2 size={16} className="animate-spin" />} {t('login.send')}
@@ -133,7 +98,6 @@ function CitizenForm({ onDone }) {
 
 function AdminForm({ onDone }) {
   const { t } = useI18n();
-  const cap = useCaptcha();
   const [pass, setPass] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -141,15 +105,13 @@ function AdminForm({ onDone }) {
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!cap.text.trim()) { setError('Enter the captcha shown above.'); return; }
     setBusy(true);
     setError('');
     try {
-      await api.login({ passcode: pass, captcha_id: cap.id, captcha: cap.text });
+      await api.login({ passcode: pass });
       onDone();
     } catch (ex) {
       setError(errMsg(ex));
-      cap.refresh();
       setBusy(false);
     }
   };
@@ -158,14 +120,13 @@ function AdminForm({ onDone }) {
     <form onSubmit={submit} className="space-y-4">
       <div className="space-y-1.5">
         <Label htmlFor="admin-pass" required>{t('login.passcode')}</Label>
-        <div className="flex overflow-hidden rounded-lg border border-slate-300 focus-within:border-civic focus-within:ring-2 focus-within:ring-civic/20">
+        <div className="flex overflow-hidden rounded-lg border border-slate-300 focus-within:border-navy focus-within:ring-2 focus-within:ring-navy/20">
           <input id="admin-pass" autoFocus type={show ? 'text' : 'password'} autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} className="w-full px-3 py-3 text-sm focus:outline-none" />
-          <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide passcode' : 'Show passcode'} className="bg-slate-100 px-3.5 text-navy hover:bg-slate-200">
+          <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide passcode' : 'Show passcode'} className="bg-navy-50 px-3.5 text-navy hover:bg-navy-100">
             {show ? <EyeOff size={18} /> : <Eye size={18} />}
           </button>
         </div>
       </div>
-      <CaptchaField cap={cap} />
       <ErrorBox>{error}</ErrorBox>
       <button type="submit" disabled={busy || !pass} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-navy px-4 py-3.5 font-bold text-white hover:bg-navy-800 disabled:opacity-60">
         {busy && <Loader2 size={16} className="animate-spin" />} {t('auth.loginBtn')}
@@ -187,7 +148,7 @@ function AuthModal({ initialTab, onClose, onCitizenDone, onAdminDone }) {
   const tabs = [{ id: 'citizen', label: t('auth.citizen') }, { id: 'admin', label: t('auth.admin') }];
 
   return (
-    <div className="fixed inset-0 z-[2000] flex items-end justify-center bg-navy/60 p-0 backdrop-blur-xs sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-[2000] flex items-end justify-center bg-navy/70 p-0 sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true" aria-label={t('login.title')} className="relative max-h-[94vh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 shadow-2xl sm:max-w-md sm:rounded-2xl sm:p-6">
         <button onClick={onClose} aria-label="Close" className="absolute right-4 top-4 rounded-full p-1 text-slate-500 hover:bg-slate-100"><X size={22} /></button>
         <div className="mb-4 flex items-center gap-2.5 pr-8">
@@ -196,14 +157,14 @@ function AuthModal({ initialTab, onClose, onCitizenDone, onAdminDone }) {
         </div>
         <div className="mb-5 grid grid-cols-2" role="tablist">
           {tabs.map(({ id, label }) => (
-            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`border-b-4 pb-2.5 pt-2 text-center font-bold transition-colors ${tab === id ? 'border-civic text-navy' : 'border-transparent text-slate-500 hover:text-navy'}`}>
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`border-b-4 pb-2.5 pt-2 text-center font-bold transition-colors ${tab === id ? 'border-navy text-navy' : 'border-transparent text-slate-600 hover:text-navy'}`}>
               {label}
             </button>
           ))}
         </div>
         {tab === 'citizen' ? <CitizenForm onDone={onCitizenDone} /> : <AdminForm onDone={onAdminDone} />}
         <p className="mt-5 text-center text-sm">
-          <button onClick={onClose} className="font-semibold text-civic hover:underline">{t('auth.guest')}</button>
+          <button onClick={onClose} className="font-semibold text-navy hover:underline">{t('auth.guest')}</button>
         </p>
       </div>
     </div>
@@ -212,6 +173,7 @@ function AuthModal({ initialTab, onClose, onCitizenDone, onAdminDone }) {
 
 export function CitizenProvider({ children }) {
   const [citizen, setCitizen] = useState(() => citizenAuth.get());
+  // The login popup opens once per browser session when the site is opened (unless already logged in).
   const [modal, setModal] = useState(() => {
     try {
       if (!sessionStorage.getItem('bsWelcome') && !citizenAuth.get() && !auth.get()) return { tab: 'citizen' };

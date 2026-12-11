@@ -55,7 +55,7 @@ function UpdateModal({ ticket, onClose, onSaved }) {
         </div>
         <label className="flex items-start gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} className="mt-0.5 h-4 w-4 accent-navy" />
-          <span>Notify the citizen by email ({ticket.email || 'no email on file'})</span>
+          <span>Send an SMS update to the citizen (+91 {ticket.mobile})</span>
         </label>
         <ErrorBox>{error}</ErrorBox>
         <div className="flex gap-2">

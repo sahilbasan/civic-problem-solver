@@ -4,12 +4,9 @@ import cors from 'cors';
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { GoogleGenAI } from '@google/genai';
-import nodemailer from 'nodemailer';
-import { checkCaptcha, makeCaptcha } from './captcha.js';
 
 const PORT = process.env.PORT || 5000;
 const HOUR = 3600_000;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /* ───────────────────────── Domain data ───────────────────────── */
@@ -79,7 +76,7 @@ function keywordClassify(title = '', description = '') {
 const ai = process.env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }) : null;
 
 async function geminiClassify(title, description) {
-  const prompt = `You triage citizen complaints for Belagavi City Corporation, Karnataka, India.
+  const prompt = `You triage citizen complaints for Unified Civic Portal, Karnataka, India.
 Pick exactly one category from: ${CATEGORIES.join(', ')}.
 Pick a priority from: ${PRIORITIES.join(', ')} (Critical = risk to life, health or safety; High = serious daily disruption; Medium = normal; Low = minor/cosmetic).
 Reply with JSON only: {"category": "...", "priority": "...", "reason": "<max 20 words>"}
@@ -137,47 +134,8 @@ async function sendSms(mobile, message) {
   return entry;
 }
 
-/* ───────────────────────── Email (SMTP via nodemailer) ───────────────────────── */
-// Set SMTP_HOST, SMTP_USER, SMTP_PASS (e.g. Gmail + an app password) to send real emails.
-// Without them the app runs in demo mode: emails are only logged and login codes are shown on screen.
-const emailOn = () => !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-let mailer = null;
-function getMailer() {
-  if (!mailer) {
-    const port = Number(process.env.SMTP_PORT || 465);
-    mailer = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port,
-      secure: port === 465,
-      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-    });
-  }
-  return mailer;
-}
-
-async function sendEmail(to, subject, text) {
-  const entry = { to, message: text, sent_at: new Date().toISOString(), mode: 'simulated', ok: true };
-  if (!emailOn()) {
-    console.log(`[EMAIL -> ${to}] ${subject}: ${text}`);
-    return entry;
-  }
-  entry.mode = 'email';
-  try {
-    await getMailer().sendMail({ from: process.env.SMTP_FROM || `Belagavi Seva <${process.env.SMTP_USER}>`, to, subject, text });
-  } catch (err) {
-    entry.ok = false;
-    entry.error = err.message;
-    console.warn('[EMAIL] delivery failed:', err.message);
-  }
-  return entry;
-}
-
-// Tell the citizen about a ticket update: email, plus an SMS if a mobile number is on file and Fast2SMS is configured.
-async function notify(row, subject, message) {
-  const entries = [];
-  if (row.email) entries.push(await sendEmail(row.email, `Belagavi Seva: ${subject}`, message));
-  if (row.mobile && process.env.FAST2SMS_API_KEY) entries.push(await sendSms(row.mobile, message));
-  return entries;
+async function notify(row, _subject, message) {
+  return row.mobile ? [await sendSms(row.mobile, message)] : [];
 }
 
 /* ───────────────────────── Seed data ───────────────────────── */
@@ -199,16 +157,14 @@ function buildSeed() {
     const created = now - s.ageH * HOUR;
     const { department, sla_hours } = CATEGORY_MAP[s.category];
     const code = `BGM-2026-${s.n}`;
-    const email = `${s.name.toLowerCase().replace(/[^a-z]+/g, '.')}@example.com`;
-    const sms = [{ to: email, message: `Belagavi Seva: Complaint ${code} registered and assigned to ${department}.`, sent_at: iso(created), mode: 'simulated', ok: true }];
-    if (s.status === 'In Progress') sms.push({ to: email, message: `Belagavi Seva: Work has started on complaint ${code}.`, sent_at: iso(created + 4 * HOUR), mode: 'simulated', ok: true });
-    if (s.status === 'Resolved') sms.push({ to: email, message: `Belagavi Seva: Complaint ${code} has been resolved. Thank you for helping Belagavi.`, sent_at: iso(created + 20 * HOUR), mode: 'simulated', ok: true });
+    const sms = [{ to: s.mobile, message: `CityOne: Complaint ${code} registered and assigned to ${department}.`, sent_at: iso(created), mode: 'simulated', ok: true }];
+    if (s.status === 'In Progress') sms.push({ to: s.mobile, message: `CityOne: Work has started on complaint ${code}.`, sent_at: iso(created + 4 * HOUR), mode: 'simulated', ok: true });
+    if (s.status === 'Resolved') sms.push({ to: s.mobile, message: `CityOne: Complaint ${code} has been resolved. Thank you for helping Belagavi.`, sent_at: iso(created + 20 * HOUR), mode: 'simulated', ok: true });
     const label = s.category === 'Water Leak' ? 'Leak' : s.category;
     return {
       ticket_code: code,
       citizen_name: s.name,
       mobile: s.mobile,
-      email,
       ward: s.ward,
       address: `${s.landmark}, ${s.ward}`,
       title: s.title,
@@ -252,9 +208,9 @@ async function initStore() {
     return;
   }
   supabase = createClient(url, key, { auth: { persistSession: false } });
-  const { error } = await supabase.from('complaints').select('id,upvotes,upvoters,feedback_rating,reopened_count,email').limit(1);
+  const { error } = await supabase.from('complaints').select('id,upvotes,upvoters,feedback_rating,reopened_count').limit(1);
   if (error) {
-    console.warn(`[DB] Supabase check failed (${error.message}). Run supabase/schema_and_seed.sql (new project) or supabase/migration_v2.sql then supabase/migration_v3_email.sql (existing table). Falling back to in-memory.`);
+    console.warn(`[DB] Supabase check failed (${error.message}). Falling back to in-memory.`);
     supabase = null;
     return;
   }
@@ -286,7 +242,7 @@ const store = {
   },
   async nextTicketCode() {
     const all = await this.list();
-    const max = all.reduce((m, r) => Math.max(m, parseInt(r.ticket_code.split('-')[2], 10) || 0), 100);
+    const max = all.reduce((m, r) => Math.max(m, parseInt(String(r.ticket_code || '').split('-')[2], 10) || 0), 100);
     return `BGM-2026-${String(max + 1).padStart(3, '0')}`;
   },
   async insert(row) {
@@ -310,6 +266,14 @@ const store = {
     memory[idx] = { ...memory[idx], ...next };
     return memory[idx];
   },
+  async delete(id) {
+    if (usingSupabase) {
+      const { error } = await supabase.from('complaints').delete().eq('id', id);
+      if (error) throw error;
+      return;
+    }
+    memory = memory.filter((r) => r.id !== id);
+  },
   async reset() {
     const seed = buildSeed();
     if (usingSupabase) {
@@ -331,47 +295,50 @@ const isAdmin = (req) => sessions.has(req.get('x-admin-token'));
 const requireAdmin = (req, res, next) =>
   isAdmin(req) ? next() : res.status(401).json({ error: 'Admin login required. Please log in again.', code: 'admin' });
 
-// Citizen OTP login (sessions + OTPs live in memory; a server restart logs everyone out)
 const otps = new Map();
-const otpHourly = new Map(); // email -> timestamps (limits code requests)
+const otpHourly = new Map();
 const citizenSessions = new Map();
-const citizenEmail = (req) => {
+const citizenMobile = (req) => {
   const token = req.get('x-citizen-token');
   const s = citizenSessions.get(token);
   if (!s) return null;
   if (s.exp < Date.now()) { citizenSessions.delete(token); return null; }
-  return s.email;
+  return s.mobile;
 };
 const requireCitizen = (req, res, next) => {
-  const m = citizenEmail(req);
-  if (!m) return res.status(401).json({ error: 'Please log in with your email first.', code: 'citizen' });
+  const m = citizenMobile(req);
+  if (!m) return res.status(401).json({ error: 'Please log in with your mobile number first.', code: 'citizen' });
   req.citizen = m;
   next();
 };
 
-const maskMobile = (m = '') => `${m.slice(0, 2)}XXXXXX${m.slice(-2)}`;
-const maskEmail = (e = '') => {
-  const [u = '', d = ''] = String(e).split('@');
-  return d ? `${u.slice(0, 2)}***@${d}` : maskMobile(e);
+const maskMobile = (m) => {
+  const s = String(m || '');
+  return s.length >= 4 ? `${s.slice(0, 2)}XXXXXX${s.slice(-2)}` : '';
 };
-const maskName = (n = '') => {
-  const p = n.trim().split(/\s+/);
+
+const maskName = (n) => {
+  const p = String(n || '').trim().split(/\s+/);
   return p.length > 1 ? `${p[0]} ${p[p.length - 1][0]}.` : p[0] || '';
 };
 
-// What each caller may see. Admins and the filing citizen see everything of theirs; everyone else gets masked contact details.
 function view(row, req) {
   const { upvoters = [], ...rest } = row;
-  const cm = citizenEmail(req);
-  const extra = { supported_by_me: !!cm && upvoters.includes(cm), is_mine: !!cm && row.email === cm };
-  if (isAdmin(req) || extra.is_mine) return { ...rest, ...extra };
+  const safeUpvoters = Array.isArray(upvoters) ? upvoters : [];
+  const cm = citizenMobile(req);
+  const adm = isAdmin(req);
+  const extra = {
+    supported_by_me: !!cm && safeUpvoters.includes(cm),
+    is_mine: !!cm && row.mobile === cm,
+    can_delete: adm || (!!cm && row.mobile === cm),
+  };
+  if (adm || extra.is_mine) return { ...rest, ...extra };
   return {
     ...rest,
     ...extra,
-    mobile: row.mobile ? maskMobile(row.mobile) : null,
-    email: row.email ? maskEmail(row.email) : null,
+    mobile: maskMobile(row.mobile),
     citizen_name: maskName(row.citizen_name),
-    sms_log: (row.sms_log || []).map((x) => ({ ...x, to: maskEmail(x.to || '') })),
+    sms_log: (Array.isArray(row.sms_log) ? row.sms_log : []).map((x) => ({ ...x, to: maskMobile(x?.to) })),
   };
 }
 
@@ -398,11 +365,10 @@ app.get('/api/health', (_req, res) => {
     database: usingSupabase ? 'supabase' : 'memory',
     ai: ai ? 'gemini' : 'keyword',
     sms: process.env.FAST2SMS_API_KEY ? 'fast2sms' : 'simulated',
-    otp: emailOn() ? 'email' : 'demo',
+    otp: 'demo',
   });
 });
 
-// Live preview while typing: keyword classifier only (instant, no API quota used)
 app.post('/api/classify', (req, res) => {
   const { title = '', description = '' } = req.body || {};
   const r = keywordClassify(String(title), String(description));
@@ -410,8 +376,53 @@ app.post('/api/classify', (req, res) => {
   res.json({ ...r, department, sla_hours });
 });
 
+app.post('/api/chat', wrap(async (req, res) => {
+  const { message = '', lang = 'en' } = req.body || {};
+  const q = String(message).trim().slice(0, 600);
+  if (!q) return bad(res, 'Ask a question first.');
+
+  const all = await store.list();
+  const openCount = all.filter((x) => x.status !== 'Resolved').length;
+  const resolvedCount = all.filter((x) => x.status === 'Resolved').length;
+
+  if (ai) {
+    try {
+      const langHint = lang === 'hi'
+        ? 'Reply in natural, friendly Hindi (Devanagari).'
+        : lang === 'kn'
+          ? 'Reply in natural, friendly Kannada.'
+          : 'Reply in warm, natural, conversational English.';
+
+      const systemPrompt = `You are the CityOne Voice Assistant for Belagavi City Corporation's Unified Civic Portal (Belagavi, Karnataka, India).
+${langHint}
+Keep answers concise (2 to 4 short sentences) so they sound natural when spoken aloud.
+Portal facts:
+- Live portal stats: ${all.length} total complaints (${openCount} open, ${resolvedCount} resolved).
+- How to file: Log in with 10-digit mobile OTP -> click "File a Complaint" -> pick Belagavi ward & drop map pin -> describe issue (or use voice typing) -> attach photo -> submit to get a BGM-2026 ticket ID.
+- 5 Departments & SLAs: Garbage (Solid Waste Management, 24h SLA), Streetlights (Electrical Wing BCC/HESCOM, 36h SLA), Water Leak (KUWSDB Water Supply, 48h SLA), Drainage (Underground Drainage UGD Cell, 48h SLA), Potholes (Engineering & PWD Cell, 72h SLA).
+- Covered wards: Ward 14 Tilakwadi, Ward 22 Shahapur, Ward 08 Camp, Ward 31 Sadashiv Nagar, Ward 42 Vadgaon, Ward 19 Angol, Ward 05 Rani Channamma Circle, Ward 48 Udyambag (plus any GPS pin on the map).
+- Other features: Track Status with BGM-2026 ID, Public Map with "Me too" upvoting, My Complaints (view/delete your own tickets), and Officer Verified Resolution with before/after proof photos.
+
+Citizen question: ${q}`;
+
+      const call = ai.models.generateContent({
+        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+        contents: systemPrompt,
+        config: { temperature: 0.4 },
+      });
+      const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('Gemini timeout')), 8000));
+      const result = await Promise.race([call, timeout]);
+      const reply = String(result.text || '').trim();
+      if (reply) return res.json({ reply, source: 'gemini' });
+    } catch (err) {
+      console.warn('[Chat AI] Falling back to local answers:', err.message);
+    }
+  }
+
+  return res.json({ reply: '', source: 'local' });
+}));
+
 app.post('/api/admin/login', (req, res) => {
-  if (!checkCaptcha(req.body?.captcha_id, req.body?.captcha)) return res.status(400).json({ error: 'Captcha is wrong or expired. Please try again.' });
   const ok = crypto.timingSafeEqual(sha(req.body?.passcode ?? ''), sha(ADMIN_PASSCODE));
   if (!ok) return res.status(401).json({ error: 'Wrong passcode.' });
   const token = crypto.randomBytes(24).toString('hex');
@@ -432,16 +443,13 @@ app.get('/api/complaints/:ticketCode', wrap(async (req, res) => {
   res.json(view(row, req));
 }));
 
-app.post('/api/complaints', wrap(async (req, res) => {
+app.post('/api/complaints', requireCitizen, wrap(async (req, res) => {
   const b = req.body || {};
   const name = String(b.citizen_name || '').trim();
-  const mobile = String(b.mobile || '').trim();
-  const email = String(b.email || '').trim().toLowerCase();
+  const mobile = req.citizen;
   const title = String(b.title || '').trim();
   const description = String(b.description || '').trim();
   if (name.length < 2) return bad(res, 'Enter the citizen full name.');
-  if (!EMAIL_RE.test(email)) return bad(res, 'Enter a valid email address.');
-  if (mobile && !/^\d{10}$/.test(mobile)) return bad(res, 'Mobile number must be 10 digits.');
   if (!WARDS[b.ward]) return bad(res, 'Select a valid Belagavi ward.');
   if (title.length < 5) return bad(res, 'Issue title must be at least 5 characters.');
   if (description.length < 15) return bad(res, 'Describe the issue in at least 15 characters.');
@@ -458,16 +466,15 @@ app.post('/api/complaints', wrap(async (req, res) => {
   for (let attempt = 0; attempt < 3; attempt++) {
     const ticket_code = await store.nextTicketCode();
     const sms = await notify(
-      { email, mobile },
+      { mobile },
       `Complaint ${ticket_code} registered`,
-      `Belagavi Seva: Complaint ${ticket_code} registered and assigned to ${c.department}. Expected resolution by ${fmtDate(sla_deadline)}. Track it with this ticket ID.`
+      `CityOne: Complaint ${ticket_code} registered and assigned to ${c.department}. Expected resolution by ${fmtDate(sla_deadline)}. Track it with this ticket ID.`
     );
     try {
       const row = await store.insert({
         ticket_code,
         citizen_name: name,
-        mobile: mobile || null,
-        email,
+        mobile,
         ward: b.ward,
         address: String(b.address || '').trim() || `${b.ward}, Belagavi`,
         title,
@@ -498,10 +505,21 @@ app.post('/api/complaints', wrap(async (req, res) => {
       const { upvoters: _hidden, ...own } = row;
       return res.status(201).json({ complaint: own, classification: c });
     } catch (err) {
-      if (err.code === '23505' && attempt < 2) continue; // ticket code collision, retry
+      if (err.code === '23505' && attempt < 2) continue;
       throw err;
     }
   }
+}));
+
+app.delete('/api/complaints/:id', wrap(async (req, res) => {
+  const current = await store.find(req.params.id);
+  if (!current) return bad(res, 'Complaint not found.', 404);
+  const cm = citizenMobile(req);
+  if (!isAdmin(req) && (!cm || current.mobile !== cm)) {
+    return bad(res, 'You can only delete complaints filed from your own mobile number.', 403);
+  }
+  await store.delete(current.id);
+  res.json({ ok: true, id: current.id, ticket_code: current.ticket_code });
 }));
 
 app.patch('/api/complaints/:id', requireAdmin, wrap(async (req, res) => {
@@ -531,53 +549,41 @@ app.patch('/api/complaints/:id', requireAdmin, wrap(async (req, res) => {
       Resolved: `Complaint ${code} has been resolved. Thank you for helping Belagavi.`,
     }[nextStatus];
     const remark = patch.officer_remarks ? ` Officer note: ${patch.officer_remarks.slice(0, 80)}` : '';
-    const entries = await notify(current, `Update on ${code}`, `Belagavi Seva: ${text}${remark}`);
-    patch.sms_log = [...(current.sms_log || []), ...entries];
+    const entries = await notify(current, `Update on ${code}`, `CityOne: ${text}${remark}`);
+    patch.sms_log = [...(Array.isArray(current.sms_log) ? current.sms_log : []), ...entries];
   }
 
   res.json(view(await store.update(current.id, patch), req));
 }));
 
-// ---------- Citizen OTP login ----------
-app.get('/api/captcha', (_req, res) => {
-  const { text: _secret, ...pub } = makeCaptcha();
-  res.set('Cache-Control', 'no-store').json(pub);
-});
-
 app.post('/api/auth/request-otp', wrap(async (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  if (!EMAIL_RE.test(email)) return bad(res, 'Enter a valid email address.');
-  if (!checkCaptcha(req.body?.captcha_id, req.body?.captcha)) return bad(res, 'Captcha is wrong or expired. Please try again.');
-  const prev = otps.get(email);
-  if (prev && Date.now() - prev.sentAt < 30_000) return bad(res, 'Please wait 30 seconds before requesting another code.', 429);
-  const recent = (otpHourly.get(email) || []).filter((ts) => Date.now() - ts < 3600_000);
-  if (recent.length >= 5) return bad(res, 'Too many code requests for this email. Try again in an hour.', 429);
+  const mobile = String(req.body?.mobile || '').trim();
+  if (!/^\d{10}$/.test(mobile)) return bad(res, 'Enter a 10-digit mobile number.');
+  const prev = otps.get(mobile);
+  if (prev && Date.now() - prev.sentAt < 30_000) return bad(res, 'Please wait 30 seconds before requesting another OTP.', 429);
+  const recent = (otpHourly.get(mobile) || []).filter((ts) => Date.now() - ts < 3600_000);
+  if (recent.length >= 5) return bad(res, 'Too many OTP requests for this number. Try again in an hour.', 429);
   recent.push(Date.now());
-  otpHourly.set(email, recent);
+  otpHourly.set(mobile, recent);
 
   const otp = String(crypto.randomInt(100000, 1000000));
-  otps.set(email, { hash: sha(otp).toString('hex'), expires: Date.now() + 10 * 60_000, attempts: 0, sentAt: Date.now() });
-  const mail = await sendEmail(email, 'Your Belagavi Seva login code', `Your Belagavi Seva login code is ${otp}. It is valid for 10 minutes. If you did not request it, you can ignore this email.`);
-  if (!mail.ok) {
-    otps.delete(email); // never reveal the code when real email is configured but delivery failed
-    return bad(res, `Could not send the email (${mail.error}). Please try again.`, 502);
-  }
-  const demo = mail.mode === 'simulated'; // no SMTP configured: show the code on screen so the demo works
-  res.json({ ok: true, sent: true, demo, ...(demo ? { demo_otp: otp } : {}) });
+  otps.set(mobile, { hash: sha(otp).toString('hex'), expires: Date.now() + 5 * 60_000, attempts: 0, sentAt: Date.now() });
+  console.log(`[OTP -> +91${mobile}] ${otp}  (demo mode)`);
+  res.json({ ok: true, sent: true, demo: true, demo_otp: otp });
 }));
 
 app.post('/api/auth/verify-otp', wrap(async (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
+  const mobile = String(req.body?.mobile || '').trim();
   const otp = String(req.body?.otp || '').trim();
-  const rec = otps.get(email);
-  if (!rec || rec.expires < Date.now()) return bad(res, 'Code expired. Request a new one.');
-  if (rec.attempts >= 5) { otps.delete(email); return bad(res, 'Too many wrong attempts. Request a new code.', 429); }
+  const rec = otps.get(mobile);
+  if (!rec || rec.expires < Date.now()) return bad(res, 'OTP expired. Request a new one.');
+  if (rec.attempts >= 5) { otps.delete(mobile); return bad(res, 'Too many wrong attempts. Request a new OTP.', 429); }
   rec.attempts += 1;
-  if (!crypto.timingSafeEqual(sha(otp), Buffer.from(rec.hash, 'hex'))) return bad(res, 'Wrong code. Try again.');
-  otps.delete(email);
+  if (!crypto.timingSafeEqual(sha(otp), Buffer.from(rec.hash, 'hex'))) return bad(res, 'Wrong OTP. Try again.');
+  otps.delete(mobile);
   const token = crypto.randomBytes(24).toString('hex');
-  citizenSessions.set(token, { email, exp: Date.now() + 7 * 24 * HOUR });
-  res.json({ token, email });
+  citizenSessions.set(token, { mobile, exp: Date.now() + 7 * 24 * HOUR });
+  res.json({ token, mobile });
 }));
 
 app.post('/api/auth/logout', (req, res) => {
@@ -587,10 +593,9 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.get('/api/me/complaints', requireCitizen, wrap(async (req, res) => {
   const all = await store.list();
-  res.json(all.filter((r) => r.email === req.citizen).map((r) => view(r, req)));
+  res.json(all.filter((r) => r.mobile === req.citizen).map((r) => view(r, req)));
 }));
 
-// ---------- Duplicate check, support ("Me too"), feedback ----------
 app.post('/api/duplicates', wrap(async (req, res) => {
   const { title = '', description = '', latitude, longitude } = req.body || {};
   const lat = Number(latitude);
@@ -612,12 +617,11 @@ app.post('/api/complaints/:id/support', requireCitizen, wrap(async (req, res) =>
   const t = await store.find(req.params.id);
   if (!t) return bad(res, 'Complaint not found.', 404);
   if (t.status === 'Resolved') return bad(res, 'This complaint is already resolved.');
-  if (t.email === req.citizen) return bad(res, 'You filed this complaint, so you already support it.');
-  const ups = t.upvoters || [];
+  if (t.mobile === req.citizen) return bad(res, 'You filed this complaint, so you already support it.');
+  const ups = Array.isArray(t.upvoters) ? t.upvoters : [];
   if (ups.includes(req.citizen)) return bad(res, 'You already support this complaint.', 409);
   const upvotes = (t.upvotes || 0) + 1;
   const patch = { upvotes, upvoters: [...ups, req.citizen] };
-  // Data-driven priority: 10+ affected citizens means at least High
   if (upvotes >= 10 && PRIORITIES.indexOf(t.priority) < PRIORITIES.indexOf('High')) patch.priority = 'High';
   res.json(view(await store.update(t.id, patch), req));
 }));
@@ -625,14 +629,14 @@ app.post('/api/complaints/:id/support', requireCitizen, wrap(async (req, res) =>
 app.post('/api/complaints/:id/feedback', requireCitizen, wrap(async (req, res) => {
   const t = await store.find(req.params.id);
   if (!t) return bad(res, 'Complaint not found.', 404);
-  if (t.email !== req.citizen) return bad(res, 'Only the citizen who filed this complaint can rate or reopen it.', 403);
+  if (t.mobile !== req.citizen) return bad(res, 'Only the citizen who filed this complaint can rate or reopen it.', 403);
   if (t.status !== 'Resolved') return bad(res, 'Feedback opens once the complaint is resolved.');
   const { rating, comment = '', reopen = false } = req.body || {};
   const text = String(comment).trim().slice(0, 500);
   let updated;
   if (reopen) {
     if (text.length < 5) return bad(res, 'Tell us briefly what is still not fixed (at least 5 characters).');
-    const sms = await notify(t, `Complaint ${t.ticket_code} reopened`, `Belagavi Seva: Complaint ${t.ticket_code} has been reopened and is back with ${t.department}.`);
+    const sms = await notify(t, `Complaint ${t.ticket_code} reopened`, `CityOne: Complaint ${t.ticket_code} has been reopened and is back with ${t.department}.`);
     updated = await store.update(t.id, {
       status: 'Classified',
       resolved_at: null,
@@ -644,7 +648,7 @@ app.post('/api/complaints/:id/feedback', requireCitizen, wrap(async (req, res) =
       feedback_comment: null,
       feedback_at: null,
       sla_deadline: iso(Date.now() + t.sla_hours * HOUR),
-      sms_log: [...(t.sms_log || []), ...sms],
+      sms_log: [...(Array.isArray(t.sms_log) ? t.sms_log : []), ...sms],
     });
   } else {
     const r = Number(rating);
@@ -668,6 +672,6 @@ app.use((err, _req, res, _next) => {
 await initStore();
 app.listen(PORT, () => {
   if (!process.env.ADMIN_PASSCODE) console.warn('[ADMIN] ADMIN_PASSCODE not set - using the default "admin123". Set your own in server/.env.');
-  console.log(`Belagavi Seva API running on http://localhost:${PORT}`);
-  console.log(`AI: ${ai ? 'Gemini (keyword fallback on error)' : 'keyword classifier'} | Email: ${emailOn() ? 'SMTP' : 'demo (logged only)'} | SMS: ${process.env.FAST2SMS_API_KEY ? 'Fast2SMS' : 'simulated'}`);
+  console.log(`CityOne API running on http://localhost:${PORT}`);
+  console.log(`AI: ${ai ? 'Gemini (keyword fallback on error)' : 'keyword classifier'} | SMS: ${process.env.FAST2SMS_API_KEY ? 'Fast2SMS' : 'simulated'}`);
 });

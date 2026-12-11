@@ -1,6 +1,13 @@
 import axios from 'axios';
 
-const http = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api', timeout: 20000 });
+const API_URL = import.meta.env.VITE_API_URL;
+
+const http = axios.create({
+  baseURL: API_URL
+    ? `${API_URL.replace(/\/+$/, '')}/api`
+    : '/api',
+  timeout: 20000
+});
 
 export const citizenAuth = {
   get: () => { try { const v = JSON.parse(localStorage.getItem('bsCitizen')); return v?.mobile ? v : null; } catch { return null; } },

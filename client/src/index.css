@@ -1,0 +1,185 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: #F8FAFC;
+  color: #0f172a;
+  font-family: 'Plus Jakarta Sans', 'Noto Sans Kannada', 'Noto Sans Devanagari', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.leaflet-container { font-family: inherit; z-index: 0; }
+:focus-visible { outline: 2px solid #38BDF8; outline-offset: 2px; }
+
+/* Clean Masked Text Rise Loop with Soft Sky-Blue Light Sheen */
+@keyframes cleanMaskRiseLoop {
+  0% {
+    opacity: 0;
+    transform: translateY(115%);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0%);
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(0%);
+  }
+  92% {
+    opacity: 0;
+    transform: translateY(-110%);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(115%);
+  }
+}
+
+/* Soft Light-Blue Shimmer Sweep on Appear & Disappear */
+@keyframes lightBlueSweep {
+  0%, 100% {
+    opacity: 0;
+    transform: translateX(-130%) skewX(-20deg);
+  }
+  12% {
+    opacity: 0.9;
+  }
+  26% {
+    opacity: 0;
+    transform: translateX(240%) skewX(-20deg);
+  }
+  78% {
+    opacity: 0;
+    transform: translateX(-130%) skewX(-20deg);
+  }
+  87% {
+    opacity: 0.85;
+  }
+  96% {
+    opacity: 0;
+    transform: translateX(240%) skewX(-20deg);
+  }
+}
+
+.animate-mask-rise-1 {
+  position: relative;
+  display: inline-block;
+  animation: cleanMaskRiseLoop 5.6s cubic-bezier(0.16, 1, 0.3, 1) 0s infinite;
+}
+
+.animate-mask-rise-2 {
+  position: relative;
+  display: inline-block;
+  animation: cleanMaskRiseLoop 5.6s cubic-bezier(0.16, 1, 0.3, 1) 0.18s infinite;
+}
+
+.hero-light-sweep {
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(224, 242, 254, 0.45) 35%,
+    rgba(255, 255, 255, 0.95) 50%,
+    rgba(125, 211, 252, 0.5) 65%,
+    transparent 100%
+  );
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: lightBlueSweep 5.6s ease-in-out infinite;
+}
+
+.hero-light-sweep-delay {
+  animation-delay: 0.18s;
+}
+
+/* Centered Soft Light-Blue Ambient Glow (Airy Sky Blue, not dark blue) */
+@keyframes centerLightBlueGlow {
+  0%, 100% {
+    background: radial-gradient(circle, rgba(186, 230, 253, 0.65) 0%, rgba(125, 211, 252, 0.28) 48%, transparent 75%);
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    background: radial-gradient(circle, rgba(224, 242, 254, 0.78) 0%, rgba(147, 197, 253, 0.32) 52%, transparent 78%);
+    transform: translate(-50%, -50%) scale(1.1);
+  }
+}
+
+.animate-center-blue-glow {
+  animation: centerLightBlueGlow 7s ease-in-out infinite;
+}
+
+/* Mouse-follow expanding light-blue water ripple ring */
+@keyframes cursorRipple {
+  0% {
+    width: 14px;
+    height: 14px;
+    opacity: 0.7;
+    border-width: 2px;
+  }
+  100% {
+    width: 190px;
+    height: 190px;
+    opacity: 0;
+    border-width: 1px;
+  }
+}
+
+.hero-ripple {
+  position: absolute;
+  border-radius: 9999px;
+  border-style: solid;
+  border-color: rgba(56, 189, 248, 0.5);
+  background: radial-gradient(circle, rgba(186, 230, 253, 0.28) 0%, rgba(125, 211, 252, 0.1) 60%, transparent 100%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  animation: cursorRipple 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Orbiting Light-Blue Beam Border for Tracking Cards */
+@property --beam-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes spinBlueBeam {
+  to {
+    --beam-angle: 360deg;
+  }
+}
+
+.blue-beam-box {
+  position: relative;
+  border-radius: 1.25rem;
+  padding: 2px;
+  background: conic-gradient(
+    from var(--beam-angle),
+    #e2e8f0 0deg,
+    #e2e8f0 255deg,
+    #bae6fd 295deg,
+    #7dd3fc 322deg,
+    #38bdf8 345deg,
+    #bae6fd 356deg,
+    #e2e8f0 360deg
+  );
+  animation: spinBlueBeam 4.2s linear infinite;
+  box-shadow: 0 10px 30px -10px rgba(56, 189, 248, 0.22);
+}
+
+.blue-beam-inner {
+  border-radius: calc(1.25rem - 2px);
+  background: #ffffff;
+}
+
+.row-scroll::-webkit-scrollbar { height: 6px; }
+.row-scroll::-webkit-scrollbar-track { background: transparent; }
+.row-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+.row-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

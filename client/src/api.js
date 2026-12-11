@@ -1,13 +1,12 @@
 import axios from 'axios';
 
-const API_URL = import.meta.env.VITE_API_URL;
+const configuredUrl = import.meta.env.VITE_API_URL || '';
+const isLocalhostUrl = /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(configuredUrl);
+const baseURL = typeof window !== 'undefined' && window.location.hostname !== 'localhost' && isLocalhostUrl
+  ? '/api'
+  : (configuredUrl || '/api');
 
-const http = axios.create({
-  baseURL: API_URL
-    ? `${API_URL.replace(/\/+$/, '')}/api`
-    : '/api',
-  timeout: 20000
-});
+const http = axios.create({ baseURL, timeout: 20000 });
 
 export const citizenAuth = {
   get: () => { try { const v = JSON.parse(localStorage.getItem('bsCitizen')); return v?.mobile ? v : null; } catch { return null; } },
@@ -38,7 +37,7 @@ http.interceptors.response.use((r) => r, (e) => {
 
 export const api = {
   requestOtp: (payload) => http.post('/auth/request-otp', payload).then((r) => r.data),
-  verifyOtp: (mobile, otp) => http.post('/auth/verify-otp', { mobile, otp }).then((r) => { citizenAuth.set(r.data); return r.data; }),
+  verifyOtp: (mobile, otp, otpToken) => http.post('/auth/verify-otp', { mobile, otp, otpToken }).then((r) => { citizenAuth.set(r.data); return r.data; }),
   citizenLogout: () => http.post('/auth/logout').catch(() => {}).finally(() => citizenAuth.clear()),
   mine: () => http.get('/me/complaints').then((r) => r.data),
   duplicates: (payload) => http.post('/duplicates', payload).then((r) => r.data),
@@ -58,4 +57,4 @@ export const api = {
 };
 
 export const errMsg = (e) =>
-  e?.response?.data?.error || (e?.code === 'ERR_NETWORK' ? 'Cannot reach the server. Start it with "npm start" in server/.' : e?.message) || 'Something went wrong.';
+  e?.response?.data?.error || (e?.code === 'ERR_NETWORK' ? 'Cannot reach the server. Check your Vercel API deployment.' : e?.message) || 'Something went wrong.';

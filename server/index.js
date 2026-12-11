@@ -8,6 +8,8 @@ import { GoogleGenAI } from '@google/genai';
 const PORT = process.env.PORT || 5000;
 const HOUR = 3600_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || 'admin123';
+const APP_SECRET = process.env.APP_SECRET || `${ADMIN_PASSCODE}-cityone-belagavi-secret`;
 
 /* ───────────────────────── Domain data ───────────────────────── */
 const WARDS = {
@@ -31,6 +33,30 @@ const CATEGORY_MAP = {
 const CATEGORIES = Object.keys(CATEGORY_MAP);
 const PRIORITIES = ['Low', 'Medium', 'High', 'Critical'];
 const STATUSES = ['Classified', 'In Progress', 'Resolved'];
+
+/* ───────────────────────── Stateless HMAC Tokens (Vercel-safe) ───────────────────────── */
+const sha = (v) => crypto.createHash('sha256').update(String(v)).digest();
+
+function signToken(payload) {
+  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', APP_SECRET).update(data).digest('base64url');
+  return `${data}.${sig}`;
+}
+
+function verifyToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [data, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', APP_SECRET).update(data).digest('base64url');
+  if (sig.length !== expected.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (parsed.exp && parsed.exp < Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 /* ───────────────────────── AI classification ───────────────────────── */
 const KEYWORDS = {
@@ -88,7 +114,7 @@ Description: ${description}`;
     contents: prompt,
     config: { responseMimeType: 'application/json', temperature: 0.1 },
   });
-  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('Gemini timeout')), 9000));
+  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('Gemini timeout')), 8000));
   const res = await Promise.race([call, timeout]);
   const parsed = JSON.parse(res.text);
   if (!CATEGORIES.includes(parsed.category) || !PRIORITIES.includes(parsed.priority)) {
@@ -114,7 +140,6 @@ async function classifyComplaint(title, description, { useAI = true } = {}) {
 /* ───────────────────────── SMS helper ───────────────────────── */
 async function sendSms(mobile, message) {
   const entry = { to: mobile, message, sent_at: new Date().toISOString(), mode: 'simulated', ok: true };
-  console.log(`[SMS -> +91${mobile}] ${message}`);
   if (process.env.FAST2SMS_API_KEY) {
     entry.mode = 'fast2sms';
     try {
@@ -199,29 +224,31 @@ function buildSeed() {
 let supabase = null;
 let usingSupabase = false;
 let memory = buildSeed().map((r) => ({ id: crypto.randomUUID(), ...r }));
+let initPromise = null;
 
 async function initStore() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_KEY;
-  if (!url || !key) {
-    console.log('[DB] No Supabase keys found -> using in-memory demo database.');
-    return;
-  }
-  supabase = createClient(url, key, { auth: { persistSession: false } });
-  const { error } = await supabase.from('complaints').select('id,upvotes,upvoters,feedback_rating,reopened_count').limit(1);
-  if (error) {
-    console.warn(`[DB] Supabase check failed (${error.message}). Falling back to in-memory.`);
-    supabase = null;
-    return;
-  }
-  usingSupabase = true;
-  console.log('[DB] Connected to Supabase.');
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    const url = process.env.SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_KEY;
+    if (!url || !key) return;
+    supabase = createClient(url, key, { auth: { persistSession: false } });
+    const { error } = await supabase.from('complaints').select('id,upvotes,upvoters,feedback_rating,reopened_count').limit(1);
+    if (error) {
+      console.warn(`[DB] Supabase check failed (${error.message}). Falling back to in-memory.`);
+      supabase = null;
+      return;
+    }
+    usingSupabase = true;
+  })();
+  return initPromise;
 }
 
 const byNewest = (a, b) => new Date(b.created_at) - new Date(a.created_at);
 
 const store = {
   async list() {
+    await initStore();
     if (usingSupabase) {
       const { data, error } = await supabase.from('complaints').select('*').order('created_at', { ascending: false });
       if (error) throw error;
@@ -230,6 +257,7 @@ const store = {
     return [...memory].sort(byNewest);
   },
   async find(key) {
+    await initStore();
     const k = String(key).trim();
     const column = UUID_RE.test(k) ? 'id' : 'ticket_code';
     const value = column === 'id' ? k : k.toUpperCase();
@@ -246,6 +274,7 @@ const store = {
     return `BGM-2026-${String(max + 1).padStart(3, '0')}`;
   },
   async insert(row) {
+    await initStore();
     if (usingSupabase) {
       const { data, error } = await supabase.from('complaints').insert(row).select().single();
       if (error) throw error;
@@ -256,6 +285,7 @@ const store = {
     return full;
   },
   async update(id, patch) {
+    await initStore();
     const next = { ...patch, updated_at: new Date().toISOString() };
     if (usingSupabase) {
       const { data, error } = await supabase.from('complaints').update(next).eq('id', id).select().single();
@@ -267,6 +297,7 @@ const store = {
     return memory[idx];
   },
   async delete(id) {
+    await initStore();
     if (usingSupabase) {
       const { error } = await supabase.from('complaints').delete().eq('id', id);
       if (error) throw error;
@@ -275,6 +306,7 @@ const store = {
     memory = memory.filter((r) => r.id !== id);
   },
   async reset() {
+    await initStore();
     const seed = buildSeed();
     if (usingSupabase) {
       const del = await supabase.from('complaints').delete().not('id', 'is', null);
@@ -287,23 +319,17 @@ const store = {
   },
 };
 
-/* ───────────────────────── Express app ───────────────────────── */
-const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || 'admin123';
-const sessions = new Set();
-const sha = (v) => crypto.createHash('sha256').update(String(v)).digest();
-const isAdmin = (req) => sessions.has(req.get('x-admin-token'));
+/* ───────────────────────── Auth helpers ───────────────────────── */
+const isAdmin = (req) => {
+  const payload = verifyToken(req.get('x-admin-token'));
+  return payload?.role === 'admin';
+};
 const requireAdmin = (req, res, next) =>
   isAdmin(req) ? next() : res.status(401).json({ error: 'Admin login required. Please log in again.', code: 'admin' });
 
-const otps = new Map();
-const otpHourly = new Map();
-const citizenSessions = new Map();
 const citizenMobile = (req) => {
-  const token = req.get('x-citizen-token');
-  const s = citizenSessions.get(token);
-  if (!s) return null;
-  if (s.exp < Date.now()) { citizenSessions.delete(token); return null; }
-  return s.mobile;
+  const payload = verifyToken(req.get('x-citizen-token'));
+  return payload?.role === 'citizen' ? payload.mobile : null;
 };
 const requireCitizen = (req, res, next) => {
   const m = citizenMobile(req);
@@ -351,6 +377,7 @@ function distanceM(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
+/* ───────────────────────── Express app ───────────────────────── */
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN ? process.env.CLIENT_ORIGIN.split(',') : true }));
 app.use(express.json({ limit: '6mb' }));
@@ -359,7 +386,8 @@ const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
 const fmtDate = (d) => new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', wrap(async (_req, res) => {
+  await initStore();
   res.json({
     ok: true,
     database: usingSupabase ? 'supabase' : 'memory',
@@ -367,7 +395,7 @@ app.get('/api/health', (_req, res) => {
     sms: process.env.FAST2SMS_API_KEY ? 'fast2sms' : 'simulated',
     otp: 'demo',
   });
-});
+}));
 
 app.post('/api/classify', (req, res) => {
   const { title = '', description = '' } = req.body || {};
@@ -401,7 +429,6 @@ Portal facts:
 - How to file: Log in with 10-digit mobile OTP -> click "File a Complaint" -> pick Belagavi ward & drop map pin -> describe issue (or use voice typing) -> attach photo -> submit to get a BGM-2026 ticket ID.
 - 5 Departments & SLAs: Garbage (Solid Waste Management, 24h SLA), Streetlights (Electrical Wing BCC/HESCOM, 36h SLA), Water Leak (KUWSDB Water Supply, 48h SLA), Drainage (Underground Drainage UGD Cell, 48h SLA), Potholes (Engineering & PWD Cell, 72h SLA).
 - Covered wards: Ward 14 Tilakwadi, Ward 22 Shahapur, Ward 08 Camp, Ward 31 Sadashiv Nagar, Ward 42 Vadgaon, Ward 19 Angol, Ward 05 Rani Channamma Circle, Ward 48 Udyambag (plus any GPS pin on the map).
-- Other features: Track Status with BGM-2026 ID, Public Map with "Me too" upvoting, My Complaints (view/delete your own tickets), and Officer Verified Resolution with before/after proof photos.
 
 Citizen question: ${q}`;
 
@@ -425,13 +452,11 @@ Citizen question: ${q}`;
 app.post('/api/admin/login', (req, res) => {
   const ok = crypto.timingSafeEqual(sha(req.body?.passcode ?? ''), sha(ADMIN_PASSCODE));
   if (!ok) return res.status(401).json({ error: 'Wrong passcode.' });
-  const token = crypto.randomBytes(24).toString('hex');
-  sessions.add(token);
+  const token = signToken({ role: 'admin', exp: Date.now() + 7 * 24 * HOUR });
   res.json({ token });
 });
 
-app.post('/api/admin/logout', (req, res) => {
-  sessions.delete(req.get('x-admin-token'));
+app.post('/api/admin/logout', (_req, res) => {
   res.json({ ok: true });
 });
 
@@ -556,38 +581,41 @@ app.patch('/api/complaints/:id', requireAdmin, wrap(async (req, res) => {
   res.json(view(await store.update(current.id, patch), req));
 }));
 
+/* ───────────────────────── Stateless Citizen OTP Login ───────────────────────── */
 app.post('/api/auth/request-otp', wrap(async (req, res) => {
   const mobile = String(req.body?.mobile || '').trim();
   if (!/^\d{10}$/.test(mobile)) return bad(res, 'Enter a 10-digit mobile number.');
-  const prev = otps.get(mobile);
-  if (prev && Date.now() - prev.sentAt < 30_000) return bad(res, 'Please wait 30 seconds before requesting another OTP.', 429);
-  const recent = (otpHourly.get(mobile) || []).filter((ts) => Date.now() - ts < 3600_000);
-  if (recent.length >= 5) return bad(res, 'Too many OTP requests for this number. Try again in an hour.', 429);
-  recent.push(Date.now());
-  otpHourly.set(mobile, recent);
 
   const otp = String(crypto.randomInt(100000, 1000000));
-  otps.set(mobile, { hash: sha(otp).toString('hex'), expires: Date.now() + 5 * 60_000, attempts: 0, sentAt: Date.now() });
-  console.log(`[OTP -> +91${mobile}] ${otp}  (demo mode)`);
-  res.json({ ok: true, sent: true, demo: true, demo_otp: otp });
+  const otpToken = signToken({
+    role: 'otp',
+    mobile,
+    hash: sha(`${mobile}:${otp}`).toString('hex'),
+    exp: Date.now() + 5 * 60_000,
+  });
+
+  res.json({ ok: true, sent: true, demo: true, demo_otp: otp, otpToken });
 }));
 
 app.post('/api/auth/verify-otp', wrap(async (req, res) => {
   const mobile = String(req.body?.mobile || '').trim();
   const otp = String(req.body?.otp || '').trim();
-  const rec = otps.get(mobile);
-  if (!rec || rec.expires < Date.now()) return bad(res, 'OTP expired. Request a new one.');
-  if (rec.attempts >= 5) { otps.delete(mobile); return bad(res, 'Too many wrong attempts. Request a new OTP.', 429); }
-  rec.attempts += 1;
-  if (!crypto.timingSafeEqual(sha(otp), Buffer.from(rec.hash, 'hex'))) return bad(res, 'Wrong OTP. Try again.');
-  otps.delete(mobile);
-  const token = crypto.randomBytes(24).toString('hex');
-  citizenSessions.set(token, { mobile, exp: Date.now() + 7 * 24 * HOUR });
+  const otpToken = String(req.body?.otpToken || '').trim();
+
+  const rec = verifyToken(otpToken);
+  if (!rec || rec.role !== 'otp' || rec.mobile !== mobile) {
+    return bad(res, 'OTP expired or invalid. Request a new one.');
+  }
+  const expectedHash = sha(`${mobile}:${otp}`).toString('hex');
+  if (!crypto.timingSafeEqual(Buffer.from(expectedHash, 'hex'), Buffer.from(rec.hash, 'hex'))) {
+    return bad(res, 'Wrong OTP. Try again.');
+  }
+
+  const token = signToken({ role: 'citizen', mobile, exp: Date.now() + 7 * 24 * HOUR });
   res.json({ token, mobile });
 }));
 
-app.post('/api/auth/logout', (req, res) => {
-  citizenSessions.delete(req.get('x-citizen-token'));
+app.post('/api/auth/logout', (_req, res) => {
   res.json({ ok: true });
 });
 
@@ -669,9 +697,12 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: err.message || 'Server error' });
 });
 
-await initStore();
-app.listen(PORT, () => {
-  if (!process.env.ADMIN_PASSCODE) console.warn('[ADMIN] ADMIN_PASSCODE not set - using the default "admin123". Set your own in server/.env.');
-  console.log(`CityOne API running on http://localhost:${PORT}`);
-  console.log(`AI: ${ai ? 'Gemini (keyword fallback on error)' : 'keyword classifier'} | SMS: ${process.env.FAST2SMS_API_KEY ? 'Fast2SMS' : 'simulated'}`);
-});
+// Start local HTTP server only when not running inside Vercel serverless
+if (!process.env.VERCEL) {
+  await initStore();
+  app.listen(PORT, () => {
+    console.log(`CityOne API running on http://localhost:${PORT}`);
+  });
+}
+
+export default app;
